@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pavlova shift planner</title>
+<meta name="claude:search" content="A demo shift planner for a small café team split into kitchen, barista and service. It learns typical days and shift times from past weekly schedules, takes day-off, vacation and sick requests, and builds next week's roster automatically with an opener each day and the right mix of roles. Looks like a clean weekly roster grid with berry-red accents and a copy button for sharing in a chat.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly, practical, a café tool that just works.
+   IDEA: the paper roster pinned in the back room, but it fills itself in.
+   PICTURE: the weekly roster grid itself, grouped by kitchen, barista, service.
+   COLOUR and TYPE: meringue white, berry red accent, mint for openers; Outfit.
+   LAYOUT: title, requests, the grid, then needs and team. */
+:root{color-scheme:light dark;--bg:light-dark(#fffdfb,#1b1416);--card:light-dark(#ffffff,#251c1f);--ink:light-dark(#2a1a1f,#f6ecef);--mut:light-dark(#7d6a70,#b9a5ab);--line:light-dark(#efe3e6,#3a2d31);--berry:light-dark(#b3124f,#ff6f9f);--berry2:light-dark(#fbe4ec,#4a1f2e);--mint:light-dark(#dff3ea,#1f3d31);--mintk:light-dark(#17694a,#8fe0bb);--off:light-dark(#fff1d6,#4a3a1c);--offk:light-dark(#8a5a00,#ffd27a);--sick:light-dark(#e8eefc,#1f2a45);--sickk:light-dark(#2f4fa8,#9db6ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Outfit,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,4vw,44px) max(4vw,14px)}
+.wrap{max-width:1240px;margin:0 auto}
+button,select{font:inherit;font-size:16px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:3px solid var(--berry);outline-offset:2px}
+.pri{background:var(--berry);color:#fff;border-color:transparent;font-weight:600}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+h1{font-size:clamp(30px,6vw,46px);line-height:1.05;margin:0 0 6px;font-weight:800;text-wrap:balance}
+.lead{color:var(--mut);margin:0 0 16px;max-width:70ch}
+.demo{display:inline-block;font-size:13px;background:var(--berry2);color:var(--berry);padding:3px 10px;border-radius:99px;margin-bottom:12px;font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.wk{font-weight:800;font-size:20px;margin:0 6px;white-space:nowrap}
+.req{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:16px}
+.req h2{font-size:18px;margin:0 0 10px}
+.form{display:flex;flex-wrap:wrap;gap:8px}
+.form select{flex:1 1 140px}
+#rlist{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#rlist button{min-height:36px;border-radius:99px;font-size:14px}
+.empty{color:var(--mut);font-size:14px}
+</style>
+<section class="band"><div class="wrap">
+  <span class="demo">Demo · learned from KW 48–50</span>
+  <h1>Pavlova shift planner</h1>
+  <p class="lead">Add day-off requests below or tap any cell. The plan rebuilds itself: one opener every morning, the right number of kitchen, barista and service people each day.</p>
+  <div class="req">
+    <h2>Day-off requests</h2>
+    <form class="form" id="rform">
+      <select id="rp" aria-label="Who"></select>
+      <select id="rd" aria-label="Which day"></select>
+      <select id="rt" aria-label="Type"><option value="F">Frei (day off)</option><option value="U">Urlaub (vacation)</option><option value="K">Krank (sick)</option></select>
+      <button class="pri" type="submit">Add request</button>
+    </form>
+    <div id="rlist"></div>
+  </div>
+  <div class="bar">
+    <button id="prev" aria-label="Previous week">‹</button>
+    <span class="wk" id="wk"></span>
+    <button id="next" aria-label="Next week">›</button>
+    <button id="run" class="pri">▶ Run agent</button>
+    <button id="shuf">Try another version</button>
+    <button id="copy">Copy for WhatsApp</button>
+  </div>
+</div></section>
+
+<style>
+.grid{border-collapse:separate;border-spacing:0;width:100%;min-width:900px;background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;font-size:14px}
+.grid th,.grid td{border-bottom:1px solid var(--line);padding:0;text-align:center}
+.grid thead th{background:var(--berry2);color:var(--berry);font-weight:600;padding:10px 6px;white-space:nowrap}
+.nm{text-align:left!important;padding:8px 12px!important;font-weight:600;white-space:nowrap;position:sticky;left:0;background:var(--card);z-index:1;border-right:1px solid var(--line)}
+.grid thead th.nm{background:var(--berry2)}
+.nm small{display:block;font-weight:400;color:var(--mut);font-size:12px}
+.rh td{background:var(--bg);text-align:left;padding:8px 12px;font-weight:800;font-size:13px;color:var(--berry)}
+.c{display:block;width:100%;min-height:48px;border:0;border-radius:0;background:transparent;padding:6px 4px;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+.c.s{font-weight:600}.c.o{background:var(--mint);color:var(--mintk)}
+.c.F{background:var(--off);color:var(--offk);font-weight:600}
+.c.U{background:var(--berry2);color:var(--berry);font-weight:600}
+.c.K{background:var(--sick);color:var(--sickk);font-weight:600}
+.c em{display:block;font-style:normal;font-size:11px;font-weight:600;color:var(--berry)}
+.sum{color:var(--mut);font-size:13px;white-space:nowrap;padding:0 10px}
+tfoot td{font-size:12px;color:var(--mut);padding:8px 4px!important;border-bottom:0!important;line-height:1.35;white-space:nowrap}
+tfoot .bad{color:var(--berry);font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mut);margin:10px 0 0}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:4px;vertical-align:-1px;margin-right:5px}
+#warn{margin:12px 0 0;padding:0;list-style:none;color:var(--berry);font-size:14px}
+#warn li::before{content:"⚠ "}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap">
+  <div class="scroll"><table class="grid" id="grid"></table></div>
+  <div class="legend"><span><i style="background:var(--mint)"></i>Opening shift</span><span><i style="background:var(--off)"></i>Frei</span><span><i style="background:var(--berry2)"></i>Urlaub</span><span><i style="background:var(--sick)"></i>Krank</span><span style="color:var(--berry);font-weight:600">cover</span><span>= filling in for another role</span></div>
+  <ul id="warn"></ul>
+</div></section>
+
+<style>
+.c.hid{visibility:hidden}.c.pop{animation:pop .45s ease-out}
+@keyframes pop{from{transform:scale(.6);opacity:0}}
+.agent{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+.agent h2{font-size:20px;margin:0 0 4px}
+.agent p{margin:0 0 10px;color:var(--mut);font-size:14px}
+#log{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto;font-size:14px;font-variant-numeric:tabular-nums}
+#log li{padding:5px 0 5px 22px;border-bottom:1px dashed var(--line);position:relative}
+#log li::before{content:"›";position:absolute;left:6px;color:var(--berry);font-weight:800}
+#log li.h{font-weight:800;color:var(--berry);padding-top:12px}
+#log li.h::before{content:"●";font-size:10px;top:15px}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap">
+  <div class="agent"><h2>Agent log</h2><p>What the agent thought, step by step. Press ▶ Run agent to watch it plan.</p><ol id="log"></ol></div>
+</div></section>
+
+<style>
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:24px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.box h2{font-size:20px;margin:0 0 10px}
+.need{width:100%;border-collapse:collapse;font-size:14px}
+.need th,.need td{padding:2px;text-align:center}
+.need th:first-child,.need td:first-child{text-align:left;font-weight:600}
+.need button{min-height:40px;width:100%;padding:0;font-weight:600;font-variant-numeric:tabular-nums}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:40px;border-radius:99px;font-size:14px}
+.chip[aria-pressed=true]{background:var(--berry);color:#fff;border-color:transparent}
+.note{color:var(--mut);font-size:13px;margin:12px 0 0}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap two">
+  <div class="box"><h2>People needed per day</h2><div class="scroll"><table class="need" id="need"></table></div>
+    <p class="note">Learned from KW 48–50; service on Sa–So set to 2. Tap a number to change it.</p></div>
+  <div class="box"><h2>Team this week</h2><div class="chips" id="team"></div>
+    <p class="note">Tap to take someone off the plan. Draft only: Diana checks and approves the final plan.</p></div>
+</div></section>
+
+<script>
+{
+const DAYS=['Mo','Di','Mi','Do','Fr','Sa','So'],RU=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const RO={k:['Kitchen','Кухня'],b:['Barista','Бариста'],s:['Service','Зал']};
+const TY={F:'Frei',U:'Urlaub',K:'Krank'};
+const A='08:00-16:30',B='11:00-19:30',C='10:30-19:30',V='V',_='';
+/* r = role, max = days per week rule, fix = usual days, cover = can fill barista gaps */
+const P=[
+ {id:'tet',n:'Tetiana H.',r:'k',note:'Head of kitchen',max:4,w:[[V,_,_,_,_,_,_],[A,_,_,A,A,B,_],[_,B,A,A,A,_,'09:00-18:00']]},
+ {id:'nats',n:'Natalia S.',r:'k',w:[[A,A,_,_,A,B,_],[B,B,A,_,_,A,_],[A,A,_,_,B,A,_]]},
+ {id:'gal',n:'Galina K.',r:'k',note:'Part-time',w:[[B,_,A,A,_,A,'09:00-18:00'],[_,A,_,_,B,'14:00-19:30',_],[_,_,B,_,_,_,_]]},
+ {id:'mike',n:'Mike C.',r:'k',note:'Part-time',w:[[_,A,_,'12:00-19:30','12:00-19:30','13:00-19:30',_],[_,_,'12:00-19:30','12:00-19:30','14:00-19:30',_,'09:00-18:30'],['14:00-19:30','12:00-19:30',_,_,_,B,'09:00-18:30']]},
+ {id:'olga',n:'Olga I.',r:'k',note:'About 2 days',max:2,w:[[_,B,B,_,_,_,'11:00-18:30'],['13:00-19:30',_,_,_,_,_,'09:00-18:00'],[B,_,_,B,_,'13:00-19:30',_]]},
+ {id:'abdb',n:'Abdurakhmon B.',r:'b',note:'Usually Mo–Mi',fix:[0,1,2],w:[[_,C,C,C,_,C,'11:00-18:30'],[C,C,C,_,_,'13:00-19:30','13:00-18:30'],[C,C,C,_,_,'13:00-19:30','11:00-18:30']]},
+ {id:'natr',n:'Nataliia R.',r:'b',note:'Usually Do–So',fix:[3,4,5,6],max:4,w:[[_,_,_,_,_,'13:00-19:30','12:00-18:30'],[_,_,_,C,C,C,'11:00-18:30'],[_,_,_,C,C,C,'11:00-18:30']]},
+ {id:'dial',n:'Diana L.',r:'s',note:'Main service, 5 days',max:5,fix:[3,4,5,6],w:[[_,_,B,B,V,V,V],[V,_,_,B,'10:00-18:30','10:00-18:30','11:00-18:30'],[B,_,_,B,B,'10:00-18:30','11:00-18:30']]},
+ {id:'abdk',n:'Abdurahmon K.',r:'s',note:'Diana’s 2 days off + Sa, So',cover:1,max:4,fix:[5,6],w:[[B,B,_,_,B,'10:00-18:30','11:00-18:30'],[B,B,B,_,'14:00-19:30','13:00-19:30','12:00-18:30'],[_,B,B,_,_,'12:00-19:30',V]]}
+];
+const work=v=>v&&v!==V,early=v=>+v.slice(0,2)<=9;
+const top=o=>Object.keys(o).sort((a,b)=>o[b]-o[a])[0];
+const S={};
+for(const p of P){
+  const f=[],of=[],sh=[];let max=0,opens=false,sun={};
+  for(let d=0;d<7;d++){let a=0,w=0,o=0;const c={};
+    for(const wk of p.w){const v=wk[d];if(v===V)continue;a++;
+      if(v){w++;if(early(v)){o++;opens=true;if(d===6)sun[v]=(sun[v]||0)+1}else c[v]=(c[v]||0)+1}}
+    f[d]=a?w/a:0;of[d]=a?o/a:0;sh[d]=top(c)}
+  for(const wk of p.w)max=Math.max(max,wk.filter(work).length);
+  S[p.id]={f,of,sh,max:p.max||max,sun:top(sun),opens};
+}
+const NEED={};
+for(const r of 'kbs')NEED[r]=DAYS.map((_,d)=>{let t=0;for(let k=0;k<3;k++)t+=P.filter(p=>p.r===r&&work(p.w[k][d])).length;return Math.round(t/3)});
+NEED.s[4]=1;NEED.s[5]=NEED.s[6]=2;
+const DEF={k:[B,B],b:[C,'11:00-18:30'],s:[B,'11:00-18:30']};
+const active=new Set(P.map(p=>p.id));
+let req={},seed=0,res;
+const today=new Date();let mon=new Date(today.getFullYear(),today.getMonth(),today.getDate());
+mon.setDate(mon.getDate()+((8-mon.getDay())%7||7));
+const dd=d=>String(d.getDate()).padStart(2,'0')+'.'+String(d.getMonth()+1).padStart(2,'0')+'.';
+const day=i=>{const d=new Date(mon);d.setDate(d.getDate()+i);return d};
+function kw(d){const t=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));const n=t.getUTCDay()||7;t.setUTCDate(t.getUTCDate()+4-n);const y=new Date(Date.UTC(t.getUTCFullYear(),0,1));return Math.ceil(((t-y)/864e5+1)/7)}
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const hrs=s=>{const[a,b]=s.split('-');const m=x=>+x.slice(0,2)+(+x.slice(3,5))/60;return m(b)-m(a)};
+const off=(id,d)=>req[id]&&req[id][d];
+
+function generate(){
+  const r=rng(seed*7919+kw(mon)),jit=seed?0.35:0.04,out={},as={},cnt={},warn=[];
+  P.forEach(p=>{out[p.id]=Array(7).fill(_);as[p.id]=Array(7).fill(_);cnt[p.id]=0});
+  let extra=false;/* covering for a sick colleague may go over the usual days */
+  const free=(p,d)=>active.has(p.id)&&!off(p.id,d)&&(extra||cnt[p.id]<S[p.id].max)&&!out[p.id][d];
+  const score=(p,d)=>S[p.id].f[d]+((p.fix||[]).includes(d)?1:0)-(p.cover?0.4:0)-0.12*cnt[p.id]+r()*jit;
+  const regular=(p,d)=>(p.fix||[]).includes(d)||S[p.id].f[d]>=0.5;
+  const log=[{t:'Read 3 old schedules (KW 48–50): who works which day, at what time'},{t:'Planning the busiest days first: Sa, So, Fr, Mo, Di, Mi, Do'}];
+  const why=(p,d,role)=>extra?'covers '+RO[role][0].toLowerCase()+', extra day':(p.fix||[]).includes(d)?'their usual '+DAYS[d]:S[p.id].f[d]>=0.5?'often worked '+DAYS[d]+' before':'fills a gap';
+  const put=(p,d,shift,role,w)=>{out[p.id][d]=shift;as[p.id][d]=role;log.push({d,id:p.id,t:p.n+' → '+RO[role][0]+' '+shift.replace('-','–')+' · '+(w||why(p,d,role))});if(!extra)cnt[p.id]++};
+  const shiftFor=(p,d,role)=>{const s=S[p.id].sh[d];return s&&(d<6||s.endsWith('18:30'))?s:DEF[role][d===6?1:0]};
+  const fill=(role,d,list,need)=>{let n=P.filter(p=>as[p.id][d]===role).length;
+    const sc={};list.forEach(p=>sc[p.id]=score(p,d));
+    for(const p of list.sort((a,b)=>sc[b.id]-sc[a.id])){if(n>=need)break;if(!free(p,d))continue;put(p,d,shiftFor(p,d,role),role);n++}
+    return n};
+  for(const d of [5,6,4,0,1,2,3]){
+    log.push({h:1,t:DAYS[d]+' '+dd(day(d))+' · needs kitchen '+NEED.k[d]+', barista '+NEED.b[d]+', service '+NEED.s[d]});
+    P.forEach(p=>{const q=off(p.id,d);if(q&&active.has(p.id))log.push({t:p.n+' is off ('+TY[q]+'), skipping'})});
+    const K=P.filter(p=>p.r==='k'&&free(p,d));
+    const op=K.filter(p=>S[p.id].opens).map(p=>[p,S[p.id].of[d]*2+score(p,d)]).sort((a,b)=>b[1]-a[1])[0];
+    if(op&&NEED.k[d]>0)put(op[0],d,d===6?(S[op[0].id].sun||'09:00-18:30'):A,'k','opens the café');
+    else if(NEED.k[d]>0)warn.push(DAYS[d]+' '+dd(day(d))+': nobody in the kitchen can open');
+    const nk=fill('k',d,P.filter(p=>p.r==='k'),NEED.k[d]);
+    let nb=fill('b',d,P.filter(p=>p.r==='b'&&regular(p,d)),NEED.b[d]);
+    const ns=fill('s',d,P.filter(p=>p.r==='s'),NEED.s[d]);
+    if(nb<NEED.b[d]){extra=true;nb=fill('b',d,P.filter(p=>p.cover),NEED.b[d]);extra=false}
+    if(nb<NEED.b[d])nb=fill('b',d,P.filter(p=>p.r==='b'),NEED.b[d]);
+    [['k',nk],['b',nb],['s',ns]].forEach(([ro,n])=>{if(n<NEED[ro][d])warn.push(DAYS[d]+' '+dd(day(d))+': '+RO[ro][0]+' has '+n+' of '+NEED[ro][d])});
+  }
+  log.push({h:1,t:warn.length?'Done, with '+warn.length+' problem(s) to check':'Done: every day is covered'});
+  return{out,as,warn,log};
+}
+
+const $=id=>document.getElementById(id);
+$('rp').innerHTML=P.map(p=>'<option value="'+p.id+'">'+p.n+'</option>').join('');
+function days(){$('rd').innerHTML=DAYS.map((d,i)=>'<option value="'+i+'">'+d+' '+dd(day(i))+'</option>').join('')+'<option value="all">Whole week</option>'}
+let tm;
+const li=e=>'<li class="'+(e.h?'h':'')+'">'+e.t+'</li>';
+function render(){
+  clearTimeout(tm);
+  res=generate();
+  $('wk').textContent='KW '+kw(mon)+' · '+dd(day(0))+'–'+dd(day(6));
+  let h='<thead><tr><th class="nm">Team</th>'+DAYS.map((d,i)=>'<th>'+d+' '+dd(day(i))+'</th>').join('')+'<th>Week</th></tr></thead><tbody>';
+  for(const ro of 'kbs'){
+    const rows=P.filter(p=>p.r===ro&&active.has(p.id));if(!rows.length)continue;
+    h+='<tr class="rh"><td colspan="9">'+RO[ro][0]+'</td></tr>';
+    for(const p of rows){let t=0,k=0;
+      h+='<tr><td class="nm">'+p.n+'<small>'+(p.note||'')+'</small></td>'+DAYS.map((_,d)=>{
+        const q=off(p.id,d),v=res.out[p.id][d];let cls='c',txt='';
+        if(q){cls+=' '+q;txt=TY[q]}
+        else if(v){cls+=' s'+(early(v)?' o':'');txt=v.replace('-','–')+(res.as[p.id][d]!==p.r?'<em>cover '+RO[res.as[p.id][d]][0].toLowerCase()+'</em>':'');t+=hrs(v);k++}
+        return '<td><button class="'+cls+'" data-p="'+p.id+'" data-d="'+d+'" aria-label="'+p.n+' '+DAYS[d]+'">'+txt+'</button></td>'}).join('')+
+        '<td class="sum">'+k+' d · '+t.toFixed(1).replace('.0','')+' h</td></tr>'}
+  }
+  h+='</tbody><tfoot><tr><td class="nm">Covered</td>'+DAYS.map((_,d)=>'<td>'+[...'kbs'].map(ro=>{const n=P.filter(p=>res.as[p.id][d]===ro).length;return '<span class="'+(n<NEED[ro][d]?'bad':'')+'">'+RO[ro][0][0]+' '+n+'/'+NEED[ro][d]+'</span>'}).join('<br>')+'</td>').join('')+'<td></td></tr></tfoot>';
+  $('grid').innerHTML=h;
+  $('warn').innerHTML=res.warn.map(w=>'<li>'+w+'</li>').join('');
+  $('log').innerHTML=res.log.map(li).join('');
+  $('team').innerHTML=P.map(p=>'<button class="chip" aria-pressed="'+active.has(p.id)+'" data-t="'+p.id+'">'+p.n+'</button>').join('');
+  $('need').innerHTML='<tr><th></th>'+DAYS.map(d=>'<th>'+d+'</th>').join('')+'</tr>'+[...'kbs'].map(ro=>'<tr><td>'+RO[ro][0]+'</td>'+NEED[ro].map((n,d)=>'<td><button data-r="'+ro+'" data-d="'+d+'" aria-label="'+RO[ro][0]+' '+DAYS[d]+'">'+n+'</button></td>').join('')+'</tr>').join('');
+  const list=[];P.forEach(p=>(req[p.id]||[]).forEach((q,d)=>{if(q)list.push('<button data-x="'+p.id+'" data-d="'+d+'">'+p.n+' · '+DAYS[d]+' · '+TY[q]+' ✕</button>')}));
+  $('rlist').innerHTML=list.length?list.join(''):'<span class="empty">No requests yet. Everyone is available.</span>';
+}
+const setReq=(id,d,q)=>{req[id]=req[id]||[];req[id][d]=q};
+$('rform').addEventListener('submit',e=>{e.preventDefault();const id=$('rp').value,dv=$('rd').value,q=$('rt').value;
+  (dv==='all'?[0,1,2,3,4,5,6]:[+dv]).forEach(d=>setReq(id,d,q));render()});
+$('rlist').addEventListener('click',e=>{const b=e.target.closest('[data-x]');if(!b)return;setReq(b.dataset.x,+b.dataset.d,undefined);render()});
+$('grid').addEventListener('click',e=>{const b=e.target.closest('.c');if(!b)return;const id=b.dataset.p,d=+b.dataset.d,q=off(id,d);
+  setReq(id,d,q==='F'?'U':q==='U'?'K':q==='K'?undefined:'F');render()});
+$('need').addEventListener('click',e=>{const b=e.target.closest('[data-r]');if(!b)return;const a=NEED[b.dataset.r],d=+b.dataset.d;a[d]=(a[d]+1)%5;render()});
+$('team').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;const id=b.dataset.t;active.has(id)?active.delete(id):active.add(id);render()});
+function run(){
+  render();
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  document.querySelectorAll('#grid .c.s').forEach(c=>c.classList.add('hid'));
+  $('log').innerHTML='';$('warn').style.visibility='hidden';
+  let i=0;const L=res.log;
+  const step=()=>{if(i>=L.length){$('warn').style.visibility='';return}
+    const e=L[i++];$('log').insertAdjacentHTML('beforeend',li(e));$('log').scrollTop=$('log').scrollHeight;
+    if(e.id){const c=document.querySelector('#grid .c[data-p="'+e.id+'"][data-d="'+e.d+'"]');if(c){c.classList.remove('hid');c.classList.add('pop')}}
+    tm=setTimeout(step,e.h?450:220)};
+  step();
+}
+$('run').onclick=run;
+$('shuf').onclick=()=>{seed++;run()};
+$('prev').onclick=()=>{mon.setDate(mon.getDate()-7);req={};days();render()};
+$('next').onclick=()=>{mon.setDate(mon.getDate()+7);req={};days();render()};
+$('copy').onclick=async()=>{
+  let t='График KW '+kw(mon)+' ('+dd(day(0))+'–'+dd(day(6))+') — черновик\n';
+  DAYS.forEach((_,d)=>{t+='\n'+RU[d]+' '+dd(day(d))+'\n';
+    for(const ro of 'kbs'){const ps=P.filter(p=>res.as[p.id][d]===ro).sort((a,b)=>res.out[a.id][d].localeCompare(res.out[b.id][d]));
+      if(ps.length)t+=RO[ro][1]+': '+ps.map(p=>p.n+' '+res.out[p.id][d].replace('-','–')).join(', ')+'\n'}});
+  try{await navigator.clipboard.writeText(t);$('copy').textContent='Copied ✓'}catch(e){$('copy').textContent='Copy failed'}
+  setTimeout(()=>$('copy').textContent='Copy for WhatsApp',1800)};
+days();run();
+}
+</script>
+</body>
+</html>
